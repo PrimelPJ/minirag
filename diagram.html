@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>MiniRAG — Architecture</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@300;400;600&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0a0e1a;
+    --surface: #111827;
+    --border: #1e2d45;
+    --accent1: #38bdf8;
+    --accent2: #a78bfa;
+    --accent3: #34d399;
+    --accent4: #fb923c;
+    --text: #e2e8f0;
+    --muted: #64748b;
+    --highlight: #fbbf24;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'IBM Plex Sans', sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 40px 24px;
+  }
+
+  h1 {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 1.7rem;
+    font-weight: 600;
+    color: var(--accent1);
+    letter-spacing: -0.02em;
+    margin-bottom: 4px;
+  }
+  .subtitle { color: var(--muted); font-size: 0.85rem; margin-bottom: 48px; letter-spacing: 0.05em; text-transform: uppercase; }
+
+  /* ── Main diagram ── */
+  .diagram {
+    width: 100%;
+    max-width: 960px;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  /* Row */
+  .row {
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    position: relative;
+  }
+
+  .phase {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+  }
+
+  .phase-label {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.65rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    padding: 6px 14px;
+    border-radius: 4px 4px 0 0;
+    margin-bottom: 0;
+  }
+
+  .phase.ingest .phase-label { background: #0e1f32; color: var(--accent1); }
+  .phase.query  .phase-label { background: #1a0e2e; color: var(--accent2); }
+
+  .phase-body {
+    border: 1px solid var(--border);
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    background: var(--surface);
+    flex: 1;
+  }
+
+  .phase.ingest .phase-body { border-color: #1e3a5a; }
+  .phase.query  .phase-body { border-color: #2e1a4a; }
+
+  /* Connector arrow between phases */
+  .arrow-col {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    flex-shrink: 0;
+    position: relative;
+    top: 28px;
+  }
+
+  .arrow-col svg { overflow: visible; }
+
+  /* Module box */
+  .module {
+    border-radius: 8px;
+    padding: 12px 14px;
+    position: relative;
+    border: 1px solid transparent;
+  }
+
+  .module-name {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.78rem;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+
+  .module-desc {
+    font-size: 0.72rem;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  .module.chunker  { background: #0c2033; border-color: var(--accent1); }
+  .module.embedder { background: #0f1a2e; border-color: #2563eb; }
+  .module.store    { background: #0e1f1a; border-color: var(--accent3); }
+  .module.retriever{ background: #1a1030; border-color: var(--accent2); }
+  .module.reranker { background: #1a1a10; border-color: var(--highlight); opacity: 0.7; }
+  .module.generator{ background: #1f100a; border-color: var(--accent4); }
+
+  .module.chunker  .module-name { color: var(--accent1); }
+  .module.embedder .module-name { color: #60a5fa; }
+  .module.store    .module-name { color: var(--accent3); }
+  .module.retriever.module-name { color: var(--accent2); }
+  .module.reranker .module-name { color: var(--highlight); }
+  .module.generator .module-name { color: var(--accent4); }
+
+  /* Tag pill */
+  .tag {
+    display: inline-block;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.6rem;
+    padding: 2px 6px;
+    border-radius: 3px;
+    margin-top: 6px;
+    font-weight: 600;
+  }
+  .tag.optional { background: #2a2500; color: var(--highlight); }
+  .tag.swap     { background: #1a2e1a; color: var(--accent3); }
+
+  /* Down arrow between phases */
+  .down-arrow {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 10px 0;
+  }
+
+  /* Data flow label */
+  .flow-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0;
+    font-size: 0.68rem;
+    color: var(--muted);
+    font-family: 'IBM Plex Mono', monospace;
+  }
+  .flow-line .dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  /* Bottom data-type legend */
+  .legend {
+    margin-top: 40px;
+    width: 100%;
+    max-width: 960px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+  }
+
+  .legend-item {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+  }
+
+  .legend-item .name {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+
+  .legend-item .val {
+    font-size: 0.68rem;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  /* ── Complexity table ── */
+  .table-section {
+    margin-top: 40px;
+    width: 100%;
+    max-width: 960px;
+  }
+
+  .section-title {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    margin-bottom: 12px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.75rem;
+  }
+
+  th {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.65rem;
+    color: var(--muted);
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    padding: 8px 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  td {
+    padding: 10px 12px;
+    border-bottom: 1px solid #151f2e;
+    vertical-align: top;
+  }
+
+  td:first-child { font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem; }
+
+  tr:hover td { background: #111827; }
+
+  .complexity { color: var(--highlight); font-family: 'IBM Plex Mono', monospace; }
+
+  /* Animated flow dots */
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.7); }
+  }
+  .pulse { animation: pulse 2s infinite; }
+  .pulse-2 { animation: pulse 2s 0.4s infinite; }
+  .pulse-3 { animation: pulse 2s 0.8s infinite; }
+</style>
+</head>
+<body>
+
+<h1>MiniRAG</h1>
+<p class="subtitle">Retrieval-Augmented Generation · Architecture Reference</p>
+
+<div class="diagram">
+
+  <!-- ───────── INGEST PHASE ───────── -->
+  <div class="row">
+    <div class="phase ingest">
+      <div class="phase-label">① Ingest Phase  (offline / build-time)</div>
+      <div class="phase-body">
+
+        <div class="module chunker">
+          <div class="module-name">SentenceChunker</div>
+          <div class="module-desc">Splits each document into overlapping sentence windows.<br>
+            Stride = chunk_size − overlap → continuity across boundaries.</div>
+          <div class="flow-line">
+            <span class="dot pulse" style="background:#38bdf8"></span>
+            Input: raw text strings  →  Output: List[Chunk]
+          </div>
+        </div>
+
+        <div class="module embedder">
+          <div class="module-name">TFIDFEmbedder  <span class="tag swap">↔ dense model</span></div>
+          <div class="module-desc">Fits vocabulary + IDF weights on corpus. Transforms each chunk text
+            into an L2-normalised sparse vector.<br>
+            Drop-in replacement: OpenAI <code>text-embedding-3-small</code>, BGE, or any sentence-transformer.</div>
+          <div class="flow-line">
+            <span class="dot pulse-2" style="background:#60a5fa"></span>
+            Chunk.text  →  chunk.embedding  (float[vocab_size])
+          </div>
+        </div>
+
+        <div class="module store">
+          <div class="module-name">FlatVectorStore  <span class="tag swap">↔ FAISS / pgvector</span></div>
+          <div class="module-desc">Holds all embedded chunks in memory. Exposes <code>search(q_vec, top_k)</code>
+            via brute-force cosine similarity. Swap for FAISS IVF or pgvector for &gt;100 k chunks.</div>
+          <div class="flow-line">
+            <span class="dot pulse-3" style="background:#34d399"></span>
+            List[Chunk] stored; index size = Σ chunks across all docs
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- down arrow -->
+  <div class="down-arrow">
+    <svg width="40" height="36" viewBox="0 0 40 36">
+      <line x1="20" y1="0" x2="20" y2="28" stroke="#334155" stroke-width="1.5" stroke-dasharray="4,3"/>
+      <polygon points="10,22 20,36 30,22" fill="#334155"/>
+    </svg>
+  </div>
+
+  <!-- ───────── QUERY PHASE ───────── -->
+  <div class="row">
+    <div class="phase query">
+      <div class="phase-label">② Query Phase  (online / runtime)</div>
+      <div class="phase-body">
+
+        <div class="module embedder" style="border-color:#7c3aed">
+          <div class="module-name" style="color:#a78bfa">Embed Query</div>
+          <div class="module-desc">Applies the <em>same</em> fitted embedder to the user question.
+            Must use identical vocab → vectors live in the same space as chunk embeddings.</div>
+          <div class="flow-line">
+            <span class="dot pulse" style="background:#a78bfa"></span>
+            question: str  →  q_vec: float[vocab_size]
+          </div>
+        </div>
+
+        <div class="module retriever" style="border-color:#a78bfa">
+          <div class="module-name" style="color:#a78bfa">FlatVectorStore.search()</div>
+          <div class="module-desc">Computes cosine(q_vec, chunk.embedding) for every stored chunk.
+            Returns top_k results sorted by score descending.</div>
+          <div class="flow-line">
+            <span class="dot pulse-2" style="background:#a78bfa"></span>
+            q_vec + top_k  →  List[RetrievalResult(chunk, score)]
+          </div>
+        </div>
+
+        <div class="module reranker">
+          <div class="module-name">Cross-Encoder Reranker  <span class="tag optional">optional</span></div>
+          <div class="module-desc">Re-scores (query, chunk) pairs with a heavier model for precision.
+            Typical: ms-marco MiniLM, Cohere Rerank API.</div>
+          <div class="flow-line">
+            <span class="dot" style="background:#fbbf24; opacity:0.5"></span>
+            Top-K bi-encoder results  →  Re-ranked Top-K
+          </div>
+        </div>
+
+        <div class="module generator">
+          <div class="module-name" style="color:#fb923c">Generator  <span class="tag swap">↔ any LLM</span></div>
+          <div class="module-desc">Builds a prompt: <em>system + retrieved context + question</em>.
+            Calls completion API. Returns grounded answer with source chunk IDs for citation.</div>
+          <div class="flow-line">
+            <span class="dot pulse-3" style="background:#fb923c"></span>
+            (query, context_chunks)  →  RAGResponse(answer, sources)
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ── Legend ── -->
+<div class="legend">
+  <div class="legend-item">
+    <div class="name" style="color:#38bdf8">Chunk</div>
+    <div class="val">text · doc_id · chunk_index · embedding: float[] | None</div>
+  </div>
+  <div class="legend-item">
+    <div class="name" style="color:#34d399">RetrievalResult</div>
+    <div class="val">chunk: Chunk · score: float (cosine ∈ [−1, 1])</div>
+  </div>
+  <div class="legend-item">
+    <div class="name" style="color:#fb923c">RAGResponse</div>
+    <div class="val">question · answer · sources: List[RetrievalResult]</div>
+  </div>
+  <div class="legend-item">
+    <div class="name" style="color:#a78bfa">RAGConfig</div>
+    <div class="val">chunk_size · overlap · top_k · rerank: bool</div>
+  </div>
+</div>
+
+<!-- ── Complexity ── -->
+<div class="table-section">
+  <div class="section-title">Complexity & Swap-out Guide</div>
+  <table>
+    <thead>
+      <tr>
+        <th>Component</th>
+        <th>Default</th>
+        <th>Complexity</th>
+        <th>Prod Swap</th>
+        <th>Why</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Chunker</td>
+        <td>SentenceChunker</td>
+        <td class="complexity">O(n)</td>
+        <td>LlamaIndex NodeParser</td>
+        <td>Semantic chunking via embeddings</td>
+      </tr>
+      <tr>
+        <td>Embedder</td>
+        <td>TF-IDF (sparse)</td>
+        <td class="complexity">O(n·v) fit, O(v) query</td>
+        <td>text-embedding-3-small</td>
+        <td>Dense vectors ≫ sparse for semantic recall</td>
+      </tr>
+      <tr>
+        <td>Vector Store</td>
+        <td>Flat (brute force)</td>
+        <td class="complexity">O(n·d) per query</td>
+        <td>FAISS HNSW, pgvector</td>
+        <td>O(log n) ANN for large corpora</td>
+      </tr>
+      <tr>
+        <td>Reranker</td>
+        <td>None (passthrough)</td>
+        <td class="complexity">—</td>
+        <td>Cohere Rerank v3</td>
+        <td>+MRR@10, filters false positives</td>
+      </tr>
+      <tr>
+        <td>Generator</td>
+        <td>Extractive stub</td>
+        <td class="complexity">O(1) stub</td>
+        <td>Claude / GPT-4o</td>
+        <td>Abstractive, multi-doc synthesis</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+</body>
+</html>
